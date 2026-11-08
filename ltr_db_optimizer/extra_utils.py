@@ -183,6 +183,89 @@ def get_the_split_of_training_data(plan_keys, valid_ratio, test_ratio, workload)
     return split_valid, split_test
 
 
+def get_the_split_of_training_data_by_query(plan_keys, valid_ratio, test_ratio):
+    '''
+    split the training data by whole queries (all subqueries of a query end up on the same side),
+    so that the validation loss measures generalization to queries never seen in training
+    '''
+    seed = 139
+    rnd = random.Random(seed)
+
+    subqueries = sorted(set('_'.join(key.split("_")[:-1]) for key in plan_keys))
+    jobs = sorted(set(subquery.split("_")[0] for subquery in subqueries))
+
+    nr_valid = max(1, int(round(len(jobs)*valid_ratio)))
+    nr_test = int(round(len(jobs)*test_ratio))
+    shuffled_jobs = rnd.sample(jobs, len(jobs))
+    valid_jobs = set(shuffled_jobs[:nr_valid])
+    test_jobs = set(shuffled_jobs[nr_valid:nr_valid+nr_test])
+
+    split_valid = [subquery for subquery in subqueries if subquery.split("_")[0] in valid_jobs]
+    split_test = [subquery for subquery in subqueries if subquery.split("_")[0] in test_jobs]
+
+    print('queries for validation: ', sorted(valid_jobs))
+    print('queries for test: ', sorted(test_jobs))
+    print('the number of subqueries for validation: ', len(split_valid))
+    print('the number of subqueries for test: ', len(split_test))
+    print('the number of subqueries for training: ', len(subqueries) - len(split_valid) - len(split_test))
+
+    return split_valid, split_test
+
+
+def read_runtime_csv(runtime_csv):
+    '''
+    read the runtimes written by LTR_enumerate_plans_VM.py (columns Job and Time, in ms; -1 = timeout)
+    and return {query: seconds}; timeouts get the largest runtime of the file
+    '''
+    df = pd.read_csv(runtime_csv, index_col=0)
+    runtimes = {str(job): float(time)/1000 for job, time in zip(df["Job"], df["Time"])}
+    max_runtime = max([t for t in runtimes.values() if t >= 0], default=0)
+    return {job: (t if t >= 0 else max_runtime) for job, t in runtimes.items()}
+
+
+def get_list_weights(subqueries, weight_by, workload, runtime_csv="", long_threshold_s=0.0, long_weight=5.0):
+    '''
+    weight of each subquery in the loss, normalized to mean 1:
+    - cost: log(1 + estimated cost of the cheapest plan of the subquery), from Data/subplans_<workload>/all_cost_labels.csv
+    - runtime: real SQL Server runtime of the query the subquery belongs to, either log(1 + seconds),
+      or long_weight / 1 for queries slower / faster than long_threshold_s
+    '''
+    import numpy as np
+
+    if weight_by == "cost":
+        df = pd.read_csv(f"Data/subplans_{workload}/all_cost_labels.csv", index_col=0)
+        df = df[df["cost"] > 0]
+        df["Subquery"] = list(map(lambda x: '_'.join(x.split("_")[:-1]), df["sp_name"]))
+        min_costs = df.groupby("Subquery")["cost"].min()
+        raw = {subquery: float(np.log1p(min_costs.get(subquery, 0.0))) for subquery in subqueries}
+
+    elif weight_by == "runtime":
+        assert runtime_csv, "--weight_by runtime needs --runtime_csv"
+        runtimes = read_runtime_csv(runtime_csv)
+        missing = sorted(set(subquery.split("_")[0] for subquery in subqueries) - set(runtimes.keys()))
+        if missing:
+            print('WARNING: no runtime for queries, they get weight 1: ', missing)
+        raw = {}
+        for subquery in subqueries:
+            seconds = runtimes.get(subquery.split("_")[0])
+            if seconds is None:
+                raw[subquery] = None
+            elif long_threshold_s > 0:
+                raw[subquery] = long_weight if seconds >= long_threshold_s else 1.0
+            else:
+                raw[subquery] = float(np.log1p(seconds))
+    else:
+        raise ValueError(f"unknown weight_by: {weight_by}")
+
+    known = [w for w in raw.values() if w is not None and w > 0]
+    mean = np.mean(known) if known else 1.0
+    weights = {subquery: (w/mean if w is not None and w > 0 else 1.0) for subquery, w in raw.items()}
+
+    values = np.array(list(weights.values()))
+    print(f'list weights ({weight_by}): min {values.min():.3f}, median {np.median(values):.3f}, max {values.max():.3f}')
+    return weights
+
+
 def get_the_split_of_jobs_list(X_train_vecs, train_ratio, workload):
     '''
     group training data by the distribution of runtime or the number of joins

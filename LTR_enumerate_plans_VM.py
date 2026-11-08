@@ -71,6 +71,8 @@ if __name__ == "__main__":
         train_tree_high, train_tree_low = train_wk_info.split('Tree')[1].split('%')
         train_tree_high = int(train_tree_high)
         train_tree_low = int(train_tree_low)
+        # models trained on "...LogTree<high>%<low>" data expect log-scaled row estimates
+        log_rows = 'LogTree' in train_wk_info
 
         print('train_wk', train_wk)
 
@@ -164,6 +166,17 @@ if __name__ == "__main__":
         testquery = sorted(testquery, reverse=False)
 
 
+    elif targeted_test_query == "imdb-train":
+        query_folder_name = "imdb_train"
+        query_path = f"Data/{query_folder_name}/"
+        query_file_names = os.listdir(query_path)
+        testquery = []
+        for imdb_query in query_file_names:
+            if imdb_query.endswith(".sql"):
+                testquery.append(imdb_query.split(".")[0])
+
+        testquery = sorted(testquery, reverse=False)
+
     elif targeted_test_query == "job-c":
         query_folder_name = "job-complex"
         query_path = f"Data/{query_folder_name}/"
@@ -247,7 +260,7 @@ if __name__ == "__main__":
                                         model,
                                         sql_full,
                                         k,
-                                        alias_dict=alias_dict, train_wk=train_wk, tree_high=tree_high, tree_low=tree_low)
+                                        alias_dict=alias_dict, train_wk=train_wk, tree_high=tree_high, tree_low=tree_low, log_rows=log_rows)
 
 
             enum_t0 = datetime.now()

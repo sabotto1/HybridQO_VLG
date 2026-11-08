@@ -24,8 +24,10 @@ class FeatureExtractorGraph:
     # type_vector = ["sort", "stream_aggregate", "hash_aggregate", "merge_join", "nested_loop_join", "hash_join", "table_scan", "null"]
 
     
-    def __init__(self, with_cost = True, with_issort = False, workload = 'tpch', tree_high=None, tree_low=None):
+    def __init__(self, with_cost = True, with_issort = False, workload = 'tpch', tree_high=None, tree_low=None, log_rows=False):
         self.vector_length = len(self.type_vector)
+        # log_rows: normalize estimated rows on a log scale instead of a linear one (postfix "...LogTree<high>%<low>")
+        self.log_rows = log_rows
         self.with_cost = with_cost
         if with_cost:
             self.vector_length += 1#2 # for estimated subtree cost and estimated rows
@@ -62,6 +64,11 @@ class FeatureExtractorGraph:
         self.min_tree_high = np.inf
 
         self.tree_len_list = []
+
+    def normalize_rows(self, estimated_rows):
+        if self.log_rows:
+            return (np.log1p(estimated_rows) - np.log1p(self.tree_low))/(np.log1p(self.tree_high) - np.log1p(self.tree_low))
+        return (estimated_rows-self.tree_low)/(self.tree_high-self.tree_low)
 
     def featurize_node(self, node):
         none_child = np.zeros(self.vector_length)
@@ -185,7 +192,7 @@ class FeatureExtractorGraph:
                     estimated_rows = curr_part[2]
 
                 # print('actual estimated_rows: ', estimated_rows)
-                rows_calc = (estimated_rows-self.tree_low)/(self.tree_high-self.tree_low)
+                rows_calc = self.normalize_rows(estimated_rows)
 
                 # print('execution_plan.name: ', execution_plan.name)
                 # print('execution_plan.id: ', execution_plan.id)
@@ -339,13 +346,17 @@ def long_query_encode(sql_full, table_info=TPCHTableInformation()):
     return result
 
 
+def uses_log_rows(postfix):
+    return 'LogTree' in postfix
+
+
 def get_features_with_cost_from_folder_Random(plans_folder, cost_folder, workload='tpch', plans_list=None, return_featurized=True, postfix=None):
     tree_high, tree_low = postfix.split('Tree')[1].split('%')
     tree_high = int(tree_high)
     tree_low = int(tree_low)
     print('tree info: ', tree_high, tree_low)
 
-    feature_ext = FeatureExtractorGraph(workload=workload, tree_high=tree_high, tree_low=tree_low)
+    feature_ext = FeatureExtractorGraph(workload=workload, tree_high=tree_high, tree_low=tree_low, log_rows=uses_log_rows(postfix))
     featurized_trees = {}
     featurized_vecs = {}
     print('len of cost_folder: ', len(os.listdir(cost_folder)))
@@ -552,6 +563,8 @@ def featurize_with_labels_Random(plans_folder, cost_folder, label_csv, workload=
                 temp_df["scores"] = calculate_linear_local_scores(a, local_sum_max)
             elif score_function == "linearR":
                 temp_df["scores"] = calculate_linear_raw_scores(a)
+            elif score_function == "logratio":
+                temp_df["scores"] = calculate_log_ratio_scores(a)
             elif score_function == "linearLN":
                 temp_df["scores"] = calculate_linear_local_norm_scores(a, local_sum_max)
             elif score_function == "linearNEG":
@@ -654,6 +667,22 @@ def calculate_linear_raw_scores(scores):
     print('scores: ', score_sorted_indices)
 
     return score_sorted_indices
+
+def calculate_log_ratio_scores(costs, n=20, alpha=2.0):
+    # Value-aware label in [0, n]: the cheapest plan of the subquery gets n and every doubling
+    # of the cost w.r.t. the cheapest plan costs alpha points. Unlike linearR it keeps the
+    # distance between costs, and unlike linearL it stays bounded, which LambdaLoss needs
+    # because it uses 2^label as gain. Invalid costs (<= 0, e.g. -2 for errors) get 0.
+    costs = np.asarray(costs, dtype=float)
+    valid = costs > 0
+    if not valid.any():
+        return np.zeros(len(costs))
+    ratios = np.ones(len(costs))
+    ratios[valid] = costs[valid] / costs[valid].min()
+    scores = np.clip(n - alpha*np.log2(ratios), 0, n)
+    scores[~valid] = 0
+    print('logratio scores: ', scores)
+    return scores
 
 def calculate_histogram_score(labels, nr_bins = 10, extra_bin_for_min = True):
     labels_copy = labels[labels != -2]

@@ -69,6 +69,17 @@ bash train_and_enum_VM.sh linearR LTRankNet0 Ada imdb-r imdb 2thSamTrain50%FixVa
 ###### The model would be store under the folder starting with, e.g., *MODEL_LTRankNet0_lambdaloss_sigma_0.5_k_5_mu_1.0_NDCG_Loss2++_presort_False_TWL_imdb39reshuff_Q6D10PrevTree53435600%1_linearR_ITER_2thSamTrain50%FixValid20%SamSize20NoScheduler*
 
 
+#### Optional training variants (all off by default, the commands above behave as before)
+
+* **Value-aware labels `logratio`** (instead of the rank-only `linearR`): the cheapest plan of a subquery gets 20 and every doubling of the estimated cost w.r.t. the cheapest plan costs 2 points (clipped to [0, 20]). Regenerate the vectors with it, then train with `--score_func logratio`:
+  `bash generate_train_data_VM.sh imdb39reshuff Q6D10PrevTree53435600%1 1000 logratio`
+* **Log-scaled row estimates**: use `LogTree` instead of `Tree` in the postfix (e.g. `Q6D10PrevLogTree53435600%1`) when generating the vectors and training. Plan enumeration detects it from the model name, so `LTR_enumerate_plans_VM.sh` needs no change.
+* Extra arguments of `training_model_VM_subplan.py`:
+  * `--valid_split query`: validate on 20% of the whole training queries instead of 20% of the subqueries.
+  * `--weight_by cost`: weight the loss of each subquery by log(1 + estimated cost of its cheapest plan).
+  * `--weight_by runtime --runtime_csv <csv> [--long_threshold_s 30 --long_weight 5]`: weight each subquery by the real SQL Server runtime of its query. The csv comes from `bash LTR_enumerate_plans_VM.sh DB imdb-train imdb None None` (runs the 39 training queries with SQL Server).
+  * `--epochs`, `--sample_size` (plans per subquery, subqueries with fewer plans are skipped), `--batch_size`.
+
 #### 3.b Assume a trained model already exists (e.g., from your last training), just do plan ennumeration on testing queries with the trained model. Examples like,
 
 ````

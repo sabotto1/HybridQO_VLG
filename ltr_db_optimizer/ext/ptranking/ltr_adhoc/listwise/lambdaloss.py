@@ -126,11 +126,16 @@ class LambdaLoss(AdhocNeuralRanker):
         if self.loss_type in ['NDCG_Loss2', 'NDCG_Loss2++']:
             batch_std_diffs = torch.unsqueeze(batch_predict_rankings, dim=2) - torch.unsqueeze(batch_predict_rankings, dim=1)  # standard pairwise differences, i.e., S_{ij}
             padded_pairs_mask = batch_std_diffs>0
-            padded_log_weighted_probas = log_weighted_probas [padded_pairs_mask & trunc_mask]
+            loss_mask = padded_pairs_mask & trunc_mask
         else:
-            padded_log_weighted_probas = log_weighted_probas [trunc_mask[None, :, :]]
+            loss_mask = trunc_mask[None, :, :].expand_as(log_weighted_probas)
 
-        batch_loss = -torch.sum(padded_log_weighted_probas)
+        # per-list loss, so that each list (subquery) can be weighted on its own
+        per_list_loss = -torch.sum(torch.where(loss_mask, log_weighted_probas, torch.zeros_like(log_weighted_probas)), dim=(1, 2))
+        sample_weights = kwargs.get('sample_weights')
+        if sample_weights is not None:
+            per_list_loss = per_list_loss * sample_weights
+        batch_loss = torch.sum(per_list_loss)
 
         if train:
             self.optimizer.zero_grad()

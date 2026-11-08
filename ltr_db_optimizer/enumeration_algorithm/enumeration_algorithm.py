@@ -18,7 +18,7 @@ import numpy as np
 from datetime import datetime
 
 class EnumerationAlgorithm(DPccp):
-    def __init__(self, sql_query, table_info, model, sql_text, top_k = 1, alias_dict = {}, train_wk=None, tree_high=None, tree_low=None, comparison=False):
+    def __init__(self, sql_query, table_info, model, sql_text, top_k = 1, alias_dict = {}, train_wk=None, tree_high=None, tree_low=None, comparison=False, log_rows=False):
         self.path = model
         super().__init__(model = model, joiner = Joiner(sql_query, alias_dict, table_info), comparison=comparison)
         self.top_k = top_k
@@ -30,7 +30,7 @@ class EnumerationAlgorithm(DPccp):
         
 
         self.saved_rows = {}
-        self.featurizer = FeatureExtractorGraph(workload=train_wk, tree_high=tree_high, tree_low=tree_low)
+        self.featurizer = FeatureExtractorGraph(workload=train_wk, tree_high=tree_high, tree_low=tree_low, log_rows=log_rows)
         
         self.regard_subquery = False
         self.alias_dict = alias_dict

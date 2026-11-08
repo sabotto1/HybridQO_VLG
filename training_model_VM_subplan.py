@@ -17,7 +17,7 @@ from argparse import ArgumentParser
 from ltr_db_optimizer.ext.ptranking.ltr_adhoc.pairwise.ranknet import RankNet
 
 
-from ltr_db_optimizer.extra_utils import get_the_split_of_training_data
+from ltr_db_optimizer.extra_utils import get_the_split_of_training_data, get_the_split_of_training_data_by_query, get_list_weights
 
 
 parser = ArgumentParser()
@@ -39,6 +39,23 @@ parser.add_argument("--iter", type=str, default="None")
 
 parser.add_argument("--train_wk", type=str, default="", help="training workload/data")
 parser.add_argument("--postfix", type=str, default="")
+
+parser.add_argument("--epochs", type=int, default=201)
+parser.add_argument("--sample_size", type=int, default=20, help="plans per subquery in a training list; subqueries with fewer plans are skipped")
+parser.add_argument("--batch_size", type=int, default=64)
+
+parser.add_argument("--valid_split", type=str, default="subquery", choices=["subquery", "query"],
+                    help="subquery: 20%% of the subqueries go to validation (original behaviour); "
+                         "query: 20%% of the whole training queries go to validation, so it measures generalization to new queries")
+
+parser.add_argument("--weight_by", type=str, default="none", choices=["none", "cost", "runtime"],
+                    help="weight the loss of each subquery: cost = log(1 + estimated cost of its cheapest plan); "
+                         "runtime = real SQL Server runtime of the query it belongs to (needs --runtime_csv)")
+parser.add_argument("--runtime_csv", type=str, default="",
+                    help="SQL Server runtimes of the training queries, as written by LTR_enumerate_plans_VM.sh DB imdb-train imdb None None")
+parser.add_argument("--long_threshold_s", type=float, default=0.0,
+                    help="with --weight_by runtime: queries slower than this get --long_weight, the others 1; 0 = log(1 + seconds) for all")
+parser.add_argument("--long_weight", type=float, default=5.0)
 
 
 
@@ -98,7 +115,10 @@ with open(f"{root_path}/training_data/{score_func}_{training_workload}{postfix}_
 
 assert len(plans.keys()) == len(vectors.keys()) == len(labels.keys()), "the number of plan encoding, query encoding, and labels does not match!!"
 
-split_valid, split_test = get_the_split_of_training_data(plan_keys=list(plans.keys()), valid_ratio=0.2, test_ratio=0.0, workload=training_workload)
+if args.valid_split == "query":
+    split_valid, split_test = get_the_split_of_training_data_by_query(plan_keys=list(plans.keys()), valid_ratio=0.2, test_ratio=0.0)
+else:
+    split_valid, split_test = get_the_split_of_training_data(plan_keys=list(plans.keys()), valid_ratio=0.2, test_ratio=0.0, workload=training_workload)
 
 print('split_valid detail: ',  len(split_valid), split_valid[:10])
 
@@ -196,17 +216,26 @@ else:
     print("Model file not exists!")
 
 
+train_params = {"epochs": args.epochs, "sample_size": args.sample_size, "batch_size": args.batch_size}
+print('training params: ', train_params, 'valid_split: ', args.valid_split, 'weight_by: ', args.weight_by)
+
+list_weights = None
+if args.weight_by != "none":
+    assert args.loss_func == "lambdaloss", "--weight_by is only implemented for lambdaloss"
+    list_weights = get_list_weights(list(sorted_plans.keys()), args.weight_by, workload=training_workload,
+                                    runtime_csv=args.runtime_csv, long_threshold_s=args.long_threshold_s, long_weight=args.long_weight)
+
 if args.loss_func == "lambdaloss":
-    model = create_model(loss_func, folder=folder, name=model_save_name, workload=training_workload, model_para_dict={"sigma": args.sigma, 'k': args.ll_k, 'mu': args.mu, 'loss_type': args.loss_type})
+    model = create_model(loss_func, folder=folder, name=model_save_name, workload=training_workload, model_para_dict={"sigma": args.sigma, 'k': args.ll_k, 'mu': args.mu, 'loss_type': args.loss_type}, **train_params)
 elif args.loss_func in ["listmle", "rankcosine", "lambdarank", "softrank", "approxndcg"]:
-    model = create_model(loss_func, folder=folder, name=model_save_name, workload=training_workload, model_para_dict={"sigma": args.sigma, 'k': args.ll_k, 'mu': args.mu, 'loss_type': args.loss_type})
+    model = create_model(loss_func, folder=folder, name=model_save_name, workload=training_workload, model_para_dict={"sigma": args.sigma, 'k': args.ll_k, 'mu': args.mu, 'loss_type': args.loss_type}, **train_params)
 elif args.loss_func == "ranknet": ### for lero model
-    model = create_model(loss_func, folder=folder, name=model_save_name, workload=training_workload, model_para_dict={"sigma": 1.0})
+    model = create_model(loss_func, folder=folder, name=model_save_name, workload=training_workload, model_para_dict={"sigma": 1.0}, **train_params)
 else:
-    model = create_model(loss_func, folder=folder, name=model_save_name, workload=training_workload)
+    model = create_model(loss_func, folder=folder, name=model_save_name, workload=training_workload, **train_params)
 
 
-model.fit(X_train_vecs, X_train_tree, y_train, X_valid_vecs, X_valid_tree, y_valid, use_presort=args.presort, optimizer=optimizer)
+model.fit(X_train_vecs, X_train_tree, y_train, X_valid_vecs, X_valid_tree, y_valid, use_presort=args.presort, optimizer=optimizer, list_weights=list_weights)
 print('training is done!!!')
 print("End Time =", datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
 End_time = datetime.now()

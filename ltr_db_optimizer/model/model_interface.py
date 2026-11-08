@@ -49,7 +49,9 @@ def create_model(LossFunction, **kwargs):
 
 
         def fit(self, X_train_vecs, X_train_tree, y_train, X_valid_vecs, X_valid_trees, y_valid,  use_presort=False,
-                use_scheduler=False, optimizer="adam"):
+                use_scheduler=False, optimizer="adam", list_weights=None):
+            # list_weights: optional {subquery: weight}; the loss of each subquery is multiplied by its weight
+            # (training and validation). Subqueries that are not in the dict get weight 1.
             # X_test_vecs, X_test_trees, y_test,
             input_dim_1 = 10  # 9#10 # 31 lero imdb # 18 lero tpch/stats
             input_dim_2 = 6  # 4 #3# changed: input_dim_2 = 4
@@ -128,6 +130,7 @@ def create_model(LossFunction, **kwargs):
                     batch_x_p = []
                     batch_x_q = []
                     batch_y = []
+                    batch_w = []
                     for idx, x in enumerate(curr_job_numbers):
                         curr_keys = list(X_train_vecs[x].keys())
                         print('len of curr_keys: ', len(curr_keys))
@@ -150,6 +153,7 @@ def create_model(LossFunction, **kwargs):
                         curr_y = [float(y_train[key]) for key in curr_keys]
 
                         batch_y.append(curr_y)
+                        batch_w.append(list_weights.get(x, 1.0) if list_weights else 1.0)
 
                     batch_x_q = torch.Tensor(batch_x_q).to(self.device)
                     print('batch_x_q shp: ', batch_x_q.shape)
@@ -171,7 +175,8 @@ def create_model(LossFunction, **kwargs):
                     print('y true: ', batch_y.shape)
                     print('######')
 
-                    loss = self.custom_loss_function(pred_results, batch_y, train=True, label_type=LABEL_TYPE.MultiLabel, presort=use_presort)
+                    batch_w = torch.Tensor(batch_w).to(self.device) if list_weights else None
+                    loss = self.custom_loss_function(pred_results, batch_y, train=True, label_type=LABEL_TYPE.MultiLabel, presort=use_presort, sample_weights=batch_w)
                     print('loss: ', round(loss.item()/batch_y.shape[0], 2))
                     train_loss_epoch.append(loss.item())
                     num_of_train_samples.append(batch_y.shape[0])
@@ -227,6 +232,7 @@ def create_model(LossFunction, **kwargs):
                         valid_batch_x_p = []
                         valid_batch_x_q = []
                         valid_batch_y = []
+                        valid_batch_w = []
 
                         for idx, x_valid in enumerate(curr_valid_job_numbers):
                             curr_plan_keys = list(X_valid_vecs[x_valid].keys())
@@ -252,6 +258,7 @@ def create_model(LossFunction, **kwargs):
                             valid_batch_x_p = valid_batch_x_p + valid_data_tree
                             valid_batch_x_q = valid_batch_x_q + valid_data_vec
                             valid_batch_y.append(y_true)
+                            valid_batch_w.append(list_weights.get(x_valid, 1.0) if list_weights else 1.0)
 
                         valid_batch_x_q = torch.Tensor(valid_batch_x_q).to(self.device)
 
@@ -263,7 +270,8 @@ def create_model(LossFunction, **kwargs):
                         print('######')
                         print('validate y_predicted', y_predicted.shape)
                         print('validate y_true: ', valid_batch_y.shape)
-                        valid_loss = self.custom_loss_function(y_predicted, valid_batch_y, train=False, label_type=LABEL_TYPE.MultiLabel)
+                        valid_batch_w = torch.Tensor(valid_batch_w).to(self.device) if list_weights else None
+                        valid_loss = self.custom_loss_function(y_predicted, valid_batch_y, train=False, label_type=LABEL_TYPE.MultiLabel, sample_weights=valid_batch_w)
 
                         print('validate loss: ', round(valid_loss.item()/valid_batch_y.shape[0], 2))
                         valid_loss_epoch.append(valid_loss.item())

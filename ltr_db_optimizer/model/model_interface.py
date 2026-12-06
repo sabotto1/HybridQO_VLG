@@ -49,7 +49,9 @@ def create_model(LossFunction, **kwargs):
 
 
         def fit(self, X_train_vecs, X_train_tree, y_train, X_valid_vecs, X_valid_trees, y_valid,  use_presort=False,
-                use_scheduler=False, optimizer="adam", list_weights=None):
+                use_scheduler=False, optimizer="adam", list_weights=None, patience=0):
+            # patience > 0: stop when the validation loss has not improved for `patience` epochs (0 = off)
+            print(f"early stopping patience: {patience} (0 = off), max epochs: {self.epochs}")
             # list_weights: optional {subquery: weight}; the loss of each subquery is multiplied by its weight
             # (training and validation). Subqueries that are not in the dict get weight 1.
             # X_test_vecs, X_test_trees, y_test,
@@ -318,6 +320,11 @@ def create_model(LossFunction, **kwargs):
                 if use_scheduler:
                     scheduler.step()
                     print('current lr:', scheduler.get_lr())
+
+                if patience and patience > 0 and best_validloss_epoch is not None \
+                        and epoch - best_validloss_epoch >= patience:
+                    print(f'early stopping at epoch {epoch}: no valid loss improvement since epoch {best_validloss_epoch}')
+                    break
 
 
             result_dict['train_loss'] = all_training_loss

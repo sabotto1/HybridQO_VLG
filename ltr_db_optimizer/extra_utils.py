@@ -394,7 +394,9 @@ def set_DBMS(db):
                           PWD=PASSWORD, TrustServerCertificate='Yes')
 
 
-    conn.timeout = 21600 #600 #21600#21600  # 180
+    # QUERY_TIMEOUT_S: optional shorter timeout (seconds) for quick evaluations; default 6 h as in the paper setup
+    conn.timeout = int(os.environ.get('QUERY_TIMEOUT_S', 21600))
+    print('query timeout (s): ', conn.timeout)
     cursor = conn.cursor()
     return cursor
 

@@ -1,0 +1,36 @@
+#!/bin/bash
+# Training variants A-F (branch gabriele/training-variants), all validated on whole queries
+# (--valid_split query) with early stopping (--patience 40). Submit from the repo root:
+#   sbatch hpc/train_variants.job          (all 6)
+#   sbatch --array=0,4 hpc/train_variants.job   (only A and E, which need no new data)
+#SBATCH --job-name=hqo-var
+#SBATCH --partition=acltr
+#SBATCH --gres=gpu:1
+#SBATCH --cpus-per-task=4
+#SBATCH --mem=32G
+#SBATCH --time=12:00:00
+#SBATCH --array=0-5%3
+#SBATCH --output=logs/var_%A_%a.out
+
+#        name        score_func  postfix                            weight_by
+RUNS=(
+  "A-base       linearR    Q6D10PrevTree53435600%1      none"
+  "B-logrows    linearR    Q6D10PrevLogTree53435600%1   none"
+  "C-logratio   logratio   Q6D10PrevTree53435600%1      none"
+  "D-both       logratio   Q6D10PrevLogTree53435600%1   none"
+  "E-wcost      linearR    Q6D10PrevTree53435600%1      cost"
+  "F-all        logratio   Q6D10PrevLogTree53435600%1   cost"
+)
+read NAME SF PF WB <<< "${RUNS[$SLURM_ARRAY_TASK_ID]}"
+PATIENCE=${PATIENCE:-40}
+
+source ~/miniforge3/bin/activate
+conda activate hqo
+
+echo "task $SLURM_ARRAY_TASK_ID on $(hostname): $NAME score_func=$SF postfix=$PF weight_by=$WB"
+ls Data/training_data/${SF}_imdb39reshuff${PF}_*.pickle || { echo "MISSING training data for $SF $PF"; exit 1; }
+
+python -u training_model_VM_subplan.py --score_func "$SF" --mn LTRankNet0 \
+  --train_wk imdb39reshuff --postfix "$PF" \
+  --iter "var-${NAME}-vq-pat${PATIENCE}" \
+  --valid_split query --weight_by "$WB" --patience "$PATIENCE" --epochs 201

@@ -43,6 +43,7 @@ parser.add_argument("--postfix", type=str, default="")
 parser.add_argument("--epochs", type=int, default=201)
 parser.add_argument("--sample_size", type=int, default=20, help="plans per subquery in a training list; subqueries with fewer plans are skipped")
 parser.add_argument("--batch_size", type=int, default=64)
+parser.add_argument("--patience", type=int, default=0, help="early stopping: stop after N epochs without validation improvement (0 = off)")
 
 parser.add_argument("--valid_split", type=str, default="subquery", choices=["subquery", "query"],
                     help="subquery: 20%% of the subqueries go to validation (original behaviour); "
@@ -235,7 +236,7 @@ else:
     model = create_model(loss_func, folder=folder, name=model_save_name, workload=training_workload, **train_params)
 
 
-model.fit(X_train_vecs, X_train_tree, y_train, X_valid_vecs, X_valid_tree, y_valid, use_presort=args.presort, optimizer=optimizer, list_weights=list_weights)
+model.fit(X_train_vecs, X_train_tree, y_train, X_valid_vecs, X_valid_tree, y_valid, use_presort=args.presort, optimizer=optimizer, list_weights=list_weights, patience=args.patience)
 print('training is done!!!')
 print("End Time =", datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
 End_time = datetime.now()

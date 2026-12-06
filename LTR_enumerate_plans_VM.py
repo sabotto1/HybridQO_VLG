@@ -219,6 +219,9 @@ if __name__ == "__main__":
             # if targeted_test_query == "job-c" and job not in ["11"]:
             #     continue
 
+            only_jobs = [j for j in os.environ.get('ONLY_JOBS', '').split(',') if j]
+            if only_jobs and job not in only_jobs:
+                continue
             if job in os.environ.get('SKIP_JOBS', '').split(','):
                 print('skipped job (SKIP_JOBS): ', job)
                 continue
@@ -335,6 +338,9 @@ if __name__ == "__main__":
             # if targeted_test_query == "imdb-o" and job not in prune_at_end_test_query:
             #     continue
 
+            only_jobs = [j for j in os.environ.get('ONLY_JOBS', '').split(',') if j]
+            if only_jobs and job not in only_jobs:
+                continue
             print('run job: ', job_index, job)
             print('Job Start time: ', datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
 

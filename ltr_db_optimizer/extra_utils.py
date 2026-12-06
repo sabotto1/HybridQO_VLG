@@ -223,7 +223,7 @@ def read_runtime_csv(runtime_csv):
     return {job: (t if t >= 0 else max_runtime) for job, t in runtimes.items()}
 
 
-def get_list_weights(subqueries, weight_by, workload, runtime_csv="", long_threshold_s=0.0, long_weight=5.0):
+def get_list_weights(subqueries, weight_by, workload, runtime_csv="", long_threshold_s=0.0, long_weight=5.0, balance_queries="none"):
     '''
     weight of each subquery in the loss, normalized to mean 1:
     - cost: log(1 + estimated cost of the cheapest plan of the subquery), from Data/subplans_<workload>/all_cost_labels.csv
@@ -254,8 +254,22 @@ def get_list_weights(subqueries, weight_by, workload, runtime_csv="", long_thres
                 raw[subquery] = long_weight if seconds >= long_threshold_s else 1.0
             else:
                 raw[subquery] = float(np.log1p(seconds))
+    elif weight_by == "none":
+        raw = {subquery: 1.0 for subquery in subqueries}
     else:
         raise ValueError(f"unknown weight_by: {weight_by}")
+
+    # balance_queries: queries with many tables have thousands of subqueries (29a: 5412 of 12878) and would
+    # dominate the loss; 'sqrt' divides each subquery weight by sqrt(#subqueries of its query),
+    # 'full' by #subqueries (every query then counts the same in total)
+    if balance_queries != "none":
+        from collections import Counter
+        per_query = Counter(subquery.split("_")[0] for subquery in subqueries)
+        for subquery, w in raw.items():
+            n = per_query[subquery.split("_")[0]]
+            base = 1.0 if w is None else w
+            raw[subquery] = base / (np.sqrt(n) if balance_queries == "sqrt" else n)
+        print('subqueries per query (largest 5): ', per_query.most_common(5))
 
     known = [w for w in raw.values() if w is not None and w > 0]
     mean = np.mean(known) if known else 1.0

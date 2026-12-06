@@ -57,6 +57,9 @@ parser.add_argument("--runtime_csv", type=str, default="",
 parser.add_argument("--long_threshold_s", type=float, default=0.0,
                     help="with --weight_by runtime: queries slower than this get --long_weight, the others 1; 0 = log(1 + seconds) for all")
 parser.add_argument("--long_weight", type=float, default=5.0)
+parser.add_argument("--balance_queries", type=str, default="none", choices=["none", "sqrt", "full"],
+                    help="reduce the weight of queries with many subqueries: divide each subquery weight by sqrt(n) or n, "
+                         "n = number of subqueries of its query (works with --weight_by, or alone with --weight_by none)")
 
 
 
@@ -221,10 +224,11 @@ train_params = {"epochs": args.epochs, "sample_size": args.sample_size, "batch_s
 print('training params: ', train_params, 'valid_split: ', args.valid_split, 'weight_by: ', args.weight_by)
 
 list_weights = None
-if args.weight_by != "none":
+if args.weight_by != "none" or args.balance_queries != "none":
     assert args.loss_func == "lambdaloss", "--weight_by is only implemented for lambdaloss"
     list_weights = get_list_weights(list(sorted_plans.keys()), args.weight_by, workload=training_workload,
-                                    runtime_csv=args.runtime_csv, long_threshold_s=args.long_threshold_s, long_weight=args.long_weight)
+                                    runtime_csv=args.runtime_csv, long_threshold_s=args.long_threshold_s, long_weight=args.long_weight,
+                                    balance_queries=args.balance_queries)
 
 if args.loss_func == "lambdaloss":
     model = create_model(loss_func, folder=folder, name=model_save_name, workload=training_workload, model_para_dict={"sigma": args.sigma, 'k': args.ll_k, 'mu': args.mu, 'loss_type': args.loss_type}, **train_params)
